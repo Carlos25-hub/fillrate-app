@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Proyección Fill Rate — Motor Interactivo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #f1f5f9; color: #0f172a; }
+    .tab-btn.active { background: #1e3a5f; color: #ffffff; border-color: #1e3a5f; }
+    .heat-high { background: #dcfce7; color: #166534; font-weight: 600; }
+    .heat-mid  { background: #fef9c3; color: #854d0e; font-weight: 600; }
+    .heat-low  { background: #fee2e2; color: #991b1b; font-weight: 600; }
+    .badge-ok  { background: #dcfce7; color: #166534; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-prorr { background: #fee2e2; color: #991b1b; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    table { border-collapse: separate; border-spacing: 0; }
+    th.sticky-col, td.sticky-col { position: sticky; left: 0; z-index: 2; }
+    thead th { position: sticky; top: 0; z-index: 3; }
+    thead th.sticky-col { z-index: 4; }
+    .table-wrap { max-height: 62vh; overflow: auto; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <!-- Header -->
+  <header class="bg-[#1e3a5f] text-white shadow-md">
+    <div class="max-w-[1600px] mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">Proyección Fill Rate &amp; Dispersión de Escasez</h1>
+        <p class="text-xs text-slate-300 mt-0.5">Procesamiento 100% local en tu navegador — ningún dato se sube a internet</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="cursor-pointer bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow transition flex items-center gap-2">
+          <span>Cargar Excel de Datos (.xlsx)</span>
+          <input id="excelInput" type="file" accept=".xlsx,.xls" class="hidden" />
+        </label>
+        <label class="cursor-pointer bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-semibold px-3 py-2 rounded-lg transition flex items-center gap-2" title="Opcional: Excel con hoja Hoja2 o Catalogo para mínimos por tienda exacta">
+          <span>Catálogo Tiendas (Opcional)</span>
+          <input id="catalogInput" type="file" accept=".xlsx,.xls" class="hidden" />
+        </label>
+        <button id="btnExportExcel" disabled class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2 rounded-lg shadow transition">
+          Exportar Excel (.xlsx)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1600px] mx-auto px-4 py-5 space-y-5">
+    <!-- Controls Bar -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 items-end">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 uppercase">Semana Cierre</label>
+          <input id="inpCloseWeek" type="number" min="1" max="53" value="50" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 uppercase">Semanas Proy.</label>
+          <input id="inpNumWeeks" type="number" min="4" max="20" value="14" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 uppercase">Stock CEDIS</label>
+          <select id="selCedisField" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm">
+            <option value="remaining" selected>remaining (Disponible neto)</option>
+            <option value="available">available_quantity</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 uppercase">Modelo</label>
+          <select id="selModelFilter" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-medium">
+            <option value="ALL">Sin datos cargados</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 uppercase">Peso Sell Thru / Cob</label>
+          <div class="mt-1 flex items-center gap-1">
+            <input id="inpWeightST" type="number" step="0.05" min="0" max="1" value="0.40" class="w-1/2 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+            <input id="inpWeightCov" type="number" step="0.05" min="0" max="1" value="0.60" class="w-1/2 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+          </div>
+        </div>
+        <div class="flex items-center gap-2 pb-1.5">
+          <input id="chkTransit" type="checkbox" class="rounded border-slate-300 h-4 w-4 text-[#1e3a5f]" />
+          <label for="chkTransit" class="text-xs font-medium text-slate-700 leading-tight">Sumar tránsito a inv. inicial</label>
+        </div>
+        <div>
+          <button id="btnRecalc" disabled class="w-full bg-[#1e3a5f] hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-semibold py-2 rounded-lg transition">
+            Recalcular
+          </button>
+        </div>
+      </div>
+      <div id="statusMsg" class="mt-2.5 text-xs text-slate-500">
+        Listo. Carga tu archivo Excel (.xlsx) con las hojas <strong>Base de datos...</strong>, <strong>inventario</strong> y <strong>LLEGADAS</strong> para iniciar el cálculo.
+      </div>
+    </section>
+
+    <!-- Empty State (shown until Excel is uploaded) -->
+    <section id="emptyState" class="bg-white rounded-xl shadow-sm border-2 border-dashed border-slate-300 p-12 text-center space-y-4">
+      <div class="mx-auto w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center text-[#1e3a5f] text-2xl font-bold">
+        XLS
+      </div>
+      <div class="max-w-lg mx-auto space-y-1.5">
+        <h2 class="text-lg font-bold text-slate-800">Carga tu archivo Excel para calcular el Fill Rate</h2>
+        <p class="text-xs text-slate-500">
+          Esta versión es 100% privada y no contiene datos precargados. Al seleccionar tu archivo, todo se calcula directamente en tu computadora y se borra al cerrar la pestaña.
+        </p>
+      </div>
+      <div class="flex flex-wrap justify-center gap-3 pt-2">
+        <label class="cursor-pointer bg-[#1e3a5f] hover:bg-slate-800 text-white text-sm font-semibold px-5 py-2.5 rounded-lg shadow transition">
+          Seleccionar archivo Excel (.xlsx)
+          <input id="excelInputHero" type="file" accept=".xlsx,.xls" class="hidden" />
+        </label>
+      </div>
+      <div class="text-[11px] text-slate-400 pt-2">
+        Hojas esperadas: <code>Base de datos con toda la info</code> · <code>inventario</code> · <code>LLEGADAS</code> (opcional: <code>Hoja2</code> para catálogo de mínimos exactos)
+      </div>
+    </section>
+
+    <!-- Main Dashboard (hidden until data loaded) -->
+    <div id="dashboardContent" class="hidden space-y-5">
+      <!-- KPI Cards -->
+      <section id="kpiGrid" class="grid grid-cols-2 lg:grid-cols-5 gap-3"></section>
+
+      <!-- Tabs -->
+      <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="border-b border-slate-200 px-4 pt-3 flex flex-wrap gap-2 bg-slate-50">
+          <button data-tab="fillrate" class="tab-btn active px-4 py-2 text-xs font-semibold rounded-t-lg border border-b-0 border-slate-200 transition">1. FILL RATE</button>
+          <button data-tab="demanda" class="tab-btn px-4 py-2 text-xs font-semibold rounded-t-lg border border-b-0 border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition">2. Demanda y CEDIS</button>
+          <button data-tab="base" class="tab-btn px-4 py-2 text-xs font-semibold rounded-t-lg border border-b-0 border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition">3. Base (Tiendas)</button>
+          <button data-tab="dispersion" class="tab-btn px-4 py-2 text-xs font-semibold rounded-t-lg border border-b-0 border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition">4. Dispersión Escasez</button>
+          <button data-tab="clusters" class="tab-btn px-4 py-2 text-xs font-semibold rounded-t-lg border border-b-0 border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition">5. Clusters (A–E)</button>
+          <button data-tab="params" class="tab-btn px-4 py-2 text-xs font-semibold rounded-t-lg border border-b-0 border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition">6. Estacionalidad</button>
+        </div>
+
+        <div class="p-4">
+          <!-- TAB 1: FILL RATE -->
+          <div id="tab-fillrate" class="tab-panel space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-center">
+              <div class="lg:col-span-2 bg-slate-50 rounded-xl p-3 border border-slate-200">
+                <canvas id="frChart" height="95"></canvas>
+              </div>
+              <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 text-xs space-y-2">
+                <h3 class="font-bold text-slate-800 text-sm">Cómo leer este tablero</h3>
+                <p class="text-slate-600">Cada celda muestra el <strong>% de tiendas</strong> que cierran la semana con inventario final &ge; <em>Mínimo de Exhibición</em>.</p>
+                <div class="flex items-center gap-2"><span class="heat-high px-2 py-0.5 rounded">&ge; 80%</span><span class="text-slate-600">Cobertura saludable</span></div>
+                <div class="flex items-center gap-2"><span class="heat-mid px-2 py-0.5 rounded">50% – 79%</span><span class="text-slate-600">Alerta de abasto</span></div>
+                <div class="flex items-center gap-2"><span class="heat-low px-2 py-0.5 rounded">&lt; 50%</span><span class="text-slate-600">Riesgo crítico / quiebre</span></div>
+                <div class="pt-2">
+                  <label class="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                    <input id="chkShowUnits" type="checkbox" class="rounded" />
+                    Mostrar también conteo de tiendas
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div id="fillRateTableWrap" class="table-wrap border border-slate-200 rounded-lg"></div>
+          </div>
+
+          <!-- TAB 2: DEMANDA -->
+          <div id="tab-demanda" class="tab-panel hidden space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span>Stock CEDIS inicial, Demanda total tiendas, Cartera (Llegadas), Validación (OK / PRORR), Embarque y Fill Rate por semana.</span>
+              <select id="selDemWeek" class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold"></select>
+            </div>
+            <div id="demandaTableWrap" class="table-wrap border border-slate-200 rounded-lg"></div>
+          </div>
+
+          <!-- TAB 3: BASE -->
+          <div id="tab-base" class="tab-panel hidden space-y-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <input id="inpBaseSearch" type="text" placeholder="Buscar tienda, modelo o talla..." class="rounded-lg border border-slate-300 px-3 py-1.5 w-64" />
+              <select id="selBaseWeek" class="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold"></select>
+              <span id="baseCountLbl" class="text-slate-500 ml-auto"></span>
+            </div>
+            <div id="baseTableWrap" class="table-wrap border border-slate-200 rounded-lg"></div>
+          </div>
+
+          <!-- TAB 4: DISPERSION -->
+          <div id="tab-dispersion" class="tab-panel hidden space-y-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <select id="selDispWeek" class="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold"></select>
+              <label class="inline-flex items-center gap-1.5 text-slate-700 font-medium cursor-pointer">
+                <input id="chkOnlyProrr" type="checkbox" checked class="rounded" />
+                Mostrar solo semanas con PRORR (escasez)
+              </label>
+            </div>
+            <div id="dispersionTableWrap" class="table-wrap border border-slate-200 rounded-lg"></div>
+          </div>
+
+          <!-- TAB 5: CLUSTERS -->
+          <div id="tab-clusters" class="tab-panel hidden space-y-3">
+            <div class="text-xs text-slate-600">Clasificación Pareto (A &lt; 20%, B &lt; 40%, C &lt; 60%, D &lt; 80%, E &ge; 80%) por Modelo y Talla según Venta Piezas.</div>
+            <div id="clustersTableWrap" class="table-wrap border border-slate-200 rounded-lg"></div>
+          </div>
+
+          <!-- TAB 6: ESTACIONALIDAD -->
+          <div id="tab-params" class="tab-panel hidden space-y-3">
+            <p class="text-xs text-slate-600">Edita los factores de estacionalidad por semana y presiona <strong>Recalcular</strong> para simular escenarios.</p>
+            <div id="seasonalityGrid" class="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-10 gap-2"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<script>
+const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+const ODD_FLOOR_SIZES = new Set(['XS', 'XXS', 'XXL', 'XXXL']);
+
+const DEFAULT_TYPE_MIN_EXH = {
+  C:  { L: 4, M: 5, S: 4, XL: 3, XS: 3, XXL: 2, XXS: 2, XXXL: 1 },
+  CC: { L: 4, M: 5, S: 4, XL: 3, XS: 3, XXL: 2, XXS: 2, XXXL: 1 },
+  P:  { L: 5, M: 4, S: 2, XL: 3, XS: 1, XXL: 1, XXS: 1, XXXL: 1 },
+  AE: { L: 2, M: 2, S: 2, XL: 1, XS: 1, XXL: 1, XXS: 0, XXXL: 0 },
+  H:  { L: 2, M: 2, S: 2, XL: 1, XS: 1, XXL: 1, XXS: 1, XXXL: 1 },
+  AS: { L: 5, M: 4, S: 2, XL: 3, XS: 1, XXL: 1, XXS: 1, XXXL: 1 },
+  OU: { L: 2, M: 2, S: 2, XL: 1, XS: 1, XXL: 1, XXS: 1, XXXL: 1 },
+  OF: { L: 2, M: 2, S: 2, XL: 1, XS: 1, XXL: 1, XXS: 1, XXXL: 1 },
+  PU: { L: 2, M: 2, S: 2, XL: 2, XS: 1, XXL: 1, XXS: 0, XXXL: 0 }
+};
+
+let seasonalityMap = {
+  44: 1.0, 45: 1.1, 46: 1.65, 47: 1.15, 48: 1.1, 49: 2.1,
+  50: 2.6, 51: 3.6, 52: 4.1, 53: 1.77,
+  1: 1.2, 2: 1.1, 3: 1.1, 4: 1.1, 5: 1.1, 6: 1.1, 7: 1.1
+};
+
+let currentData = {
+  store_catalog: {},
+  type_min_exh: DEFAULT_TYPE_MIN_EXH,
+  bd: [],
+  inv: [],
+  lleg: []
+};
+
+let lastResult = null;
+let frChartInstance = null;
+
+function extractStoreType(name) {
+  const m = String(name || '').trim().match(/\(([^)]+)\)\s*$/);
+  return m ? m[1].trim().toUpperCase() : 'C';
+}
+
+function getMinExh(storeName, talla) {
+  const key = String(storeName || '').trim().toUpperCase();
+  const t = String(talla || '').trim().toUpperCase();
+  if (currentData.store_catalog[key]) {
+    const info = currentData.store_catalog[key];
+    return { formato: info.formato || 'Mediana', minExh: Number(info[t] ?? 1) };
+  }
+  const stType = extractStoreType(storeName);
+  const fb = currentData.type_min_exh[stType] || currentData.type_min_exh['C'] || {};
+  const formato = (stType === 'C' || stType === 'CC') ? 'Grande' : ((stType === 'P' || stType === 'AS') ? 'Mediana' : 'Chica');
+  return { formato, minExh: Number(fb[t] ?? 1) };
+}
+
+function buildWeekSeq(closeWeek, numWeeks) {
+  const weeks = [];
+  let w = Number(closeWeek);
+  for (let i = 0; i < numWeeks; i++) {
+    w = (w >= 53) ? 1 : w + 1;
+    weeks.push(w);
+  }
+  return weeks;
+}
+
+function getISOWeek(dateVal) {
+  let d;
+  if (dateVal instanceof Date) d = new Date(Date.UTC(dateVal.getFullYear(), dateVal.getMonth(), dateVal.getDate()));
+  else if (typeof dateVal === 'number') {
+    const utc_days = Math.floor(dateVal - 25569);
+    d = new Date(utc_days * 86400 * 1000);
+  } else {
+    const parsed = new Date(dateVal);
+    if (isNaN(parsed)) return null;
+    d = new Date(Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()));
+  }
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+}
+
+function parseCatalogSheet(ws) {
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+  let count = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row) continue;
+    // Detect header row containing TIENDA and TAMAÑO or L, M, S
+    const idxTienda = row.findIndex(v => String(v || '').trim().toUpperCase() === 'TIENDA');
+    if (idxTienda !== -1) {
+      const headers = row.slice(idxTienda).map(v => String(v || '').trim().toUpperCase());
+      for (let rr = r + 1; rr < rows.length; rr++) {
+        const dr = rows[rr];
+        if (!dr || !dr[idxTienda]) continue;
+        const name = String(dr[idxTienda]).trim().toUpperCase();
+        const entry = { formato: String(dr[idxTienda + 1] || 'Mediana').trim() };
+        headers.forEach((h, offset) => {
+          if (SIZE_ORDER.includes(h)) entry[h] = Number(dr[idxTienda + offset] || 0);
+        });
+        currentData.store_catalog[name] = entry;
+        count++;
+      }
+      break;
+    }
+  }
+  return count;
+}
+
+function runEngine() {
+  if (!currentData.bd.length) return;
+
+  const closeWeek = Math.max(1, Math.min(53, Number(document.getElementById('inpCloseWeek').value) || 50));
+  const numWeeks = Math.max(4, Math.min(20, Number(document.getElementById('inpNumWeeks').value) || 14));
+  const cedisField = document.getElementById('selCedisField').value;
+  const includeTransit = document.getElementById('chkTransit').checked;
+  const wST = Number(document.getElementById('inpWeightST').value) || 0.4;
+  const wCov = Number(document.getElementById('inpWeightCov').value) || 0.6;
+  const modelFilter = document.getElementById('selModelFilter').value;
+
+  const weeks = buildWeekSeq(closeWeek, numWeeks);
+
+  const bdFiltered = modelFilter === 'ALL'
+    ? currentData.bd
+    : currentData.bd.filter(r => r.modelo === modelFilter);
+
+  const cedisInit = {};
+  for (const r of currentData.inv) {
+    const k = `${r.modelo}||${r.talla}`;
+    cedisInit[k] = (cedisInit[k] || 0) + Number(r[cedisField] || 0);
+  }
+
+  const cartera = {};
+  for (const r of currentData.lleg) {
+    const k = `${r.modelo}||${r.talla}||${r.iso_week}`;
+    cartera[k] = (cartera[k] || 0) + Number(r.unidades || 0);
+  }
+
+  const baseRows = bdFiltered.map(r => {
+    const invIni = Number(r.inv_ini || 0) + (includeTransit ? Number(r.en_transito || 0) : 0);
+    const ventaPiezas = Number(r.venta_piezas || 0);
+    const ros7d = Math.ceil(Number(r.recent_sku_ros || 0) * 7);
+    const sellThru = (ventaPiezas + invIni) > 0 ? Math.max(0, ventaPiezas / (ventaPiezas + invIni)) : 0;
+    const cobertura = ros7d > 0 ? (invIni / ros7d) : 0;
+    const ponderacion = (sellThru * wST) + ((cobertura / 12 > 1) ? 0 : (cobertura / 12) * wCov);
+    const { formato, minExh } = getMinExh(r.tienda, r.talla);
+    return {
+      modelo: r.modelo, desc: r.desc, talla: r.talla, tienda: r.tienda,
+      tipo: extractStoreType(r.tienda), formato,
+      invIni, ventaPiezas, ros7d, sellThru, cobertura, ponderacion,
+      minExh, cluster: 'E', weeks: {}
+    };
+  });
+
+  const groups = {};
+  baseRows.forEach((row, idx) => {
+    const k = `${row.modelo}||${row.talla}`;
+    if (!groups[k]) groups[k] = [];
+    groups[k].push(idx);
+  });
+
+  const clustersRows = [];
+  for (const k of Object.keys(groups).sort()) {
+    const idxs = [...groups[k]].sort((a, b) => baseRows[b].ventaPiezas - baseRows[a].ventaPiezas);
+    const totVta = idxs.reduce((s, i) => s + baseRows[i].ventaPiezas, 0);
+    let acc = 0;
+    for (const i of idxs) {
+      const pct = totVta > 0 ? baseRows[i].ventaPiezas / totVta : 0;
+      acc += pct;
+      const cl = acc < 0.2 ? 'A' : (acc < 0.4 ? 'B' : (acc < 0.6 ? 'C' : (acc < 0.8 ? 'D' : 'E')));
+      baseRows[i].cluster = cl;
+      clustersRows.push({
+        modelo: baseRows[i].modelo, desc: baseRows[i].desc, talla: baseRows[i].talla,
+        tienda: baseRows[i].tienda, ventaPiezas: baseRows[i].ventaPiezas, pct, acc, cluster: cl
+      });
+    }
+  }
+
+  const cedisStock = {};
+  for (const k of Object.keys(groups)) cedisStock[k] = cedisInit[k] || 0;
+  const demandaMap = {};
+
+  weeks.forEach((w, wIdx) => {
+    const estW = Number(seasonalityMap[w] ?? 1.1);
+    for (const k of Object.keys(groups)) {
+      const idxs = groups[k];
+      const [mod, talla] = k.split('||');
+      let demTotal = 0;
+
+      for (const i of idxs) {
+        const row = baseRows[i];
+        const stockPrev = wIdx === 0 ? row.invIni : row.weeks[weeks[wIdx - 1]].stockR;
+        const rawVta = Math.ceil(row.ros7d * estW);
+        const vtaP = (ODD_FLOOR_SIZES.has(talla) && (w % 2 === 1) && rawVta === 0) ? 1 : rawVta;
+        const demId = (stockPrev - vtaP >= row.minExh && stockPrev >= row.minExh)
+          ? 0 : Math.max(0, row.minExh + vtaP - stockPrev);
+        row.weeks[w] = { vtaP, demId, emb: 0, stockR: 0, fr: 0 };
+        demTotal += demId;
+      }
+
+      const stockC = cedisStock[k];
+      const cumple = stockC >= demTotal ? 'OK' : 'PRORR';
+      const cartW = cartera[`${mod}||${talla}||${w}`] || 0;
+
+      if (cumple === 'OK') {
+        for (const i of idxs) baseRows[i].weeks[w].emb = baseRows[i].weeks[w].demId;
+      } else {
+        const sorted = [...idxs].sort((a, b) => baseRows[b].ponderacion - baseRows[a].ponderacion);
+        let rem = stockC;
+        for (const i of sorted) {
+          const d = baseRows[i].weeks[w].demId;
+          const alloc = Math.min(d, rem);
+          rem = Math.max(0, rem - alloc);
+          baseRows[i].weeks[w].emb = alloc;
+        }
+      }
+
+      let embTotal = 0, frCnt = 0;
+      for (const i of idxs) {
+        const row = baseRows[i];
+        const stockPrev = wIdx === 0 ? row.invIni : row.weeks[weeks[wIdx - 1]].stockR;
+        const wk = row.weeks[w];
+        wk.stockR = Math.max(0, stockPrev - wk.vtaP + wk.emb);
+        wk.fr = wk.stockR >= row.minExh ? 1 : 0;
+        embTotal += wk.emb;
+        frCnt += wk.fr;
+      }
+
+      if (!demandaMap[k]) {
+        demandaMap[k] = { modelo: mod, desc: baseRows[idxs[0]].desc, talla, numTiendas: idxs.length, weeks: {} };
+      }
+      demandaMap[k].weeks[w] = {
+        stockCedis: stockC, demanda: demTotal, cartera: cartW,
+        cumple, embarque: embTotal, frCnt,
+        frPct: idxs.length > 0 ? frCnt / idxs.length : 0
+      };
+      cedisStock[k] = Math.max(0, stockC - embTotal + cartW);
+    }
+  });
+
+  const dispersionRows = [];
+  for (const k of Object.keys(groups).sort()) {
+    const sorted = [...groups[k]].sort((a, b) => baseRows[b].ponderacion - baseRows[a].ponderacion);
+    for (const i of sorted) {
+      const row = baseRows[i];
+      const dObj = { modelo: row.modelo, talla: row.talla, tienda: row.tienda, ponderacion: row.ponderacion, weeks: {} };
+      for (const w of weeks) {
+        const dm = demandaMap[k].weeks[w];
+        const wk = row.weeks[w];
+        dObj.weeks[w] = {
+          val: dm.cumple,
+          invDispo: dm.cumple === 'OK' ? 0 : dm.stockCedis,
+          demTda: dm.cumple === 'OK' ? 0 : wk.demId,
+          asign: dm.cumple === 'OK' ? 0 : wk.emb
+        };
+      }
+      dispersionRows.push(dObj);
+    }
+  }
+
+  lastResult = { weeks, baseRows, demandaMap, dispersionRows, clustersRows };
+  document.getElementById('emptyState').classList.add('hidden');
+  document.getElementById('dashboardContent').classList.remove('hidden');
+  document.getElementById('btnRecalc').disabled = false;
+  document.getElementById('btnExportExcel').disabled = false;
+
+  populateWeekSelectors(weeks);
+  renderAll();
+}
+
+function populateModelSelector() {
+  const sel = document.getElementById('selModelFilter');
+  const prev = sel.value;
+  const models = [...new Set(currentData.bd.map(r => r.modelo))].sort();
+  sel.innerHTML = '<option value="ALL">Todos los modelos (' + models.length + ')</option>' +
+    models.map(m => `<option value="${m}">${m}</option>`).join('');
+  if (models.includes(prev)) sel.value = prev;
+}
+
+function populateWeekSelectors(weeks) {
+  const opts = weeks.map(w => `<option value="${w}">Semana ${w}</option>`).join('');
+  ['selDemWeek', 'selBaseWeek', 'selDispWeek'].forEach(id => {
+    const el = document.getElementById(id);
+    const prev = el.value;
+    el.innerHTML = opts;
+    if (weeks.includes(Number(prev))) el.value = prev;
+  });
+}
+
+function heatClass(pct) {
+  if (pct >= 0.8) return 'heat-high';
+  if (pct >= 0.5) return 'heat-mid';
+  return 'heat-low';
+}
+
+function renderAll() {
+  if (!lastResult) return;
+  renderKPIs();
+  renderFillRate();
+  renderDemanda();
+  renderBase();
+  renderDispersion();
+  renderClusters();
+  renderSeasonalityEditor();
+}
+
+function renderKPIs() {
+  const { weeks, baseRows, demandaMap } = lastResult;
+  const w1 = weeks[0], wLast = weeks[weeks.length - 1];
+  const models = new Set(baseRows.map(r => r.modelo)).size;
+  const stores = new Set(baseRows.map(r => r.tienda)).size;
+  const frW1 = baseRows.length ? baseRows.reduce((s, r) => s + r.weeks[w1].fr, 0) / baseRows.length : 0;
+  const frWLast = baseRows.length ? baseRows.reduce((s, r) => s + r.weeks[wLast].fr, 0) / baseRows.length : 0;
+  const prorrEvents = Object.values(demandaMap).reduce((s, d) =>
+    s + weeks.filter(w => d.weeks[w].cumple === 'PRORR').length, 0);
+
+  const cards = [
+    { lbl: 'Modelos / Tiendas', val: `${models} / ${stores}`, sub: `${baseRows.length.toLocaleString()} registros Tienda×Talla` },
+    { lbl: `Fill Rate Sem ${w1}`, val: `${(frW1 * 100).toFixed(1)}%`, sub: 'Primera semana proyectada' },
+    { lbl: `Fill Rate Sem ${wLast}`, val: `${(frWLast * 100).toFixed(1)}%`, sub: 'Última semana proyectada' },
+    { lbl: 'Eventos de Escasez (PRORR)', val: prorrEvents.toLocaleString(), sub: `En ${weeks.length} semanas proyectadas` },
+    { lbl: 'Cartera Total (Llegadas)', val: Object.values(demandaMap).reduce((s, d) => s + weeks.reduce((a, w) => a + d.weeks[w].cartera, 0), 0).toLocaleString(), sub: 'Piezas entrantes en ventana' },
+  ];
+  document.getElementById('kpiGrid').innerHTML = cards.map(c => `
+    <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+      <div class="text-[11px] font-semibold uppercase text-slate-500">${c.lbl}</div>
+      <div class="text-2xl font-bold text-[#1e3a5f] mt-1">${c.val}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">${c.sub}</div>
+    </div>
+  `).join('');
+}
+
+function renderFillRate() {
+  const { weeks, demandaMap } = lastResult;
+  const showUnits = document.getElementById('chkShowUnits').checked;
+  const models = [...new Set(Object.values(demandaMap).map(d => d.modelo))].sort();
+
+  let html = `<table class="w-full text-xs">
+    <thead>
+      <tr class="bg-[#1e3a5f] text-white">
+        <th class="sticky-col bg-[#1e3a5f] px-3 py-2 text-left">Modelo / Talla</th>
+        <th class="px-2 py-2 text-center">Tiendas</th>
+        ${weeks.map(w => `<th class="px-2 py-2 text-center">Sem ${w}</th>`).join('')}
+      </tr>
+    </thead><tbody>`;
+
+  const chartDatasets = [];
+  const palette = ['#1e3a5f', '#dc2626', '#059669', '#d97706', '#7c3aed', '#0284c7'];
+
+  models.forEach((mod, mIdx) => {
+    const entries = Object.values(demandaMap)
+      .filter(d => d.modelo === mod)
+      .sort((a, b) => (SIZE_ORDER.indexOf(a.talla) === -1 ? 99 : SIZE_ORDER.indexOf(a.talla)) -
+                      (SIZE_ORDER.indexOf(b.talla) === -1 ? 99 : SIZE_ORDER.indexOf(b.talla)));
+    const totStores = entries.reduce((s, d) => s + d.numTiendas, 0);
+    const modDesc = entries[0]?.desc || mod;
+
+    html += `<tr class="bg-slate-100 font-bold text-slate-800">
+      <td class="sticky-col bg-slate-100 px-3 py-2" colspan="${weeks.length + 2}">${mod} — <span class="font-normal text-slate-600">${modDesc}</span></td>
+    </tr>`;
+
+    for (const d of entries) {
+      html += `<tr class="border-b border-slate-100 hover:bg-slate-50">
+        <td class="sticky-col bg-white px-3 py-1.5 font-semibold text-slate-700 pl-6">${d.talla}</td>
+        <td class="px-2 py-1.5 text-center text-slate-500">${d.numTiendas}</td>
+        ${weeks.map(w => {
+          const wk = d.weeks[w];
+          const pctTxt = (wk.frPct * 100).toFixed(0) + '%';
+          return `<td class="px-2 py-1.5 text-center border-l border-white ${heatClass(wk.frPct)}">${pctTxt}${showUnits ? `<div class="text-[10px] opacity-75">${wk.frCnt}/${d.numTiendas}</div>` : ''}</td>`;
+        }).join('')}
+      </tr>`;
+    }
+
+    const modSeries = weeks.map(w => {
+      const cnt = entries.reduce((s, d) => s + d.weeks[w].frCnt, 0);
+      return totStores > 0 ? (cnt / totStores) : 0;
+    });
+
+    html += `<tr class="bg-slate-200/80 font-bold border-b-2 border-slate-300">
+      <td class="sticky-col bg-slate-200 px-3 py-2 text-[#1e3a5f]">TOTAL ${mod}</td>
+      <td class="px-2 py-2 text-center">${totStores}</td>
+      ${weeks.map((w, idx) => {
+        const cnt = entries.reduce((s, d) => s + d.weeks[w].frCnt, 0);
+        const pct = modSeries[idx];
+        return `<td class="px-2 py-2 text-center border-l border-white ${heatClass(pct)}">${(pct * 100).toFixed(1)}%${showUnits ? `<div class="text-[10px] opacity-80">${cnt}/${totStores}</div>` : ''}</td>`;
+      }).join('')}
+    </tr>`;
+
+    chartDatasets.push({
+      label: mod,
+      data: modSeries.map(v => +(v * 100).toFixed(1)),
+      borderColor: palette[mIdx % palette.length],
+      backgroundColor: palette[mIdx % palette.length] + '22',
+      tension: 0.25, borderWidth: 2.5, pointRadius: 3, fill: false
+    });
+  });
+
+  html += '</tbody></table>';
+  document.getElementById('fillRateTableWrap').innerHTML = html;
+
+  const ctx = document.getElementById('frChart').getContext('2d');
+  if (frChartInstance) frChartInstance.destroy();
+  frChartInstance = new Chart(ctx, {
+    type: 'line',
+    data: { labels: weeks.map(w => 'Sem ' + w), datasets: chartDatasets },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: 'bottom' }, title: { display: true, text: 'Evolución Fill Rate (%) por Modelo' } },
+      scales: { y: { min: 0, max: 100, ticks: { callback: v => v + '%' } } }
+    }
+  });
+}
+
+function renderDemanda() {
+  const { demandaMap } = lastResult;
+  const w = Number(document.getElementById('selDemWeek').value);
+  const rows = Object.values(demandaMap).sort((a, b) => a.modelo.localeCompare(b.modelo) ||
+    (SIZE_ORDER.indexOf(a.talla) - SIZE_ORDER.indexOf(b.talla)));
+
+  document.getElementById('demandaTableWrap').innerHTML = `<table class="w-full text-xs">
+    <thead><tr class="bg-[#1e3a5f] text-white">
+      <th class="px-3 py-2 text-left">Modelo</th>
+      <th class="px-3 py-2 text-center">Talla</th>
+      <th class="px-3 py-2 text-right">Stock CEDIS (Sem ${w})</th>
+      <th class="px-3 py-2 text-right">Demanda Tiendas</th>
+      <th class="px-3 py-2 text-right">Cartera (Llegadas)</th>
+      <th class="px-3 py-2 text-center">Cumple Dem</th>
+      <th class="px-3 py-2 text-right">Embarque</th>
+      <th class="px-3 py-2 text-center">Fill Rate</th>
+    </tr></thead><tbody>
+    ${rows.map(d => {
+      const wk = d.weeks[w];
+      return `<tr class="border-b border-slate-100 hover:bg-slate-50">
+        <td class="px-3 py-1.5 font-semibold">${d.modelo}</td>
+        <td class="px-3 py-1.5 text-center font-bold">${d.talla}</td>
+        <td class="px-3 py-1.5 text-right">${wk.stockCedis.toLocaleString()}</td>
+        <td class="px-3 py-1.5 text-right">${wk.demanda.toLocaleString()}</td>
+        <td class="px-3 py-1.5 text-right font-semibold text-blue-700">${wk.cartera ? '+' + wk.cartera.toLocaleString() : '0'}</td>
+        <td class="px-3 py-1.5 text-center"><span class="${wk.cumple === 'OK' ? 'badge-ok' : 'badge-prorr'}">${wk.cumple}</span></td>
+        <td class="px-3 py-1.5 text-right">${wk.embarque.toLocaleString()}</td>
+        <td class="px-3 py-1.5 text-center ${heatClass(wk.frPct)}">${(wk.frPct * 100).toFixed(1)}% (${wk.frCnt}/${d.numTiendas})</td>
+      </tr>`;
+    }).join('')}
+    </tbody></table>`;
+}
+
+function renderBase() {
+  const { baseRows } = lastResult;
+  const w = Number(document.getElementById('selBaseWeek').value);
+  const q = (document.getElementById('inpBaseSearch').value || '').trim().toUpperCase();
+  const filtered = q ? baseRows.filter(r =>
+    r.tienda.toUpperCase().includes(q) || r.modelo.toUpperCase().includes(q) || r.talla.toUpperCase() === q
+  ) : baseRows;
+  document.getElementById('baseCountLbl').textContent = `Mostrando ${Math.min(filtered.length, 300)} de ${filtered.length} registros`;
+
+  document.getElementById('baseTableWrap').innerHTML = `<table class="w-full text-xs">
+    <thead><tr class="bg-[#1e3a5f] text-white">
+      <th class="px-2 py-2 text-left">Modelo</th>
+      <th class="px-2 py-2 text-center">Talla</th>
+      <th class="px-2 py-2 text-left">Sucursal</th>
+      <th class="px-2 py-2 text-center">Formato</th>
+      <th class="px-2 py-2 text-right">Inv Ini</th>
+      <th class="px-2 py-2 text-right">Vta Pzas</th>
+      <th class="px-2 py-2 text-right">ROS 7d</th>
+      <th class="px-2 py-2 text-right">Sell Thru</th>
+      <th class="px-2 py-2 text-right">Pond.</th>
+      <th class="px-2 py-2 text-center">Clust</th>
+      <th class="px-2 py-2 text-center">Min Exh</th>
+      <th class="px-2 py-2 text-right bg-slate-800">Vta P S${w}</th>
+      <th class="px-2 py-2 text-right bg-slate-800">Dem Id</th>
+      <th class="px-2 py-2 text-right bg-slate-800">Emb</th>
+      <th class="px-2 py-2 text-right bg-slate-800">Stock R</th>
+      <th class="px-2 py-2 text-center bg-slate-800">FR</th>
+    </tr></thead><tbody>
+    ${filtered.slice(0, 300).map(r => {
+      const wk = r.weeks[w];
+      return `<tr class="border-b border-slate-100 hover:bg-slate-50">
+        <td class="px-2 py-1.5 font-semibold">${r.modelo}</td>
+        <td class="px-2 py-1.5 text-center font-bold">${r.talla}</td>
+        <td class="px-2 py-1.5">${r.tienda}</td>
+        <td class="px-2 py-1.5 text-center">${r.formato}</td>
+        <td class="px-2 py-1.5 text-right">${r.invIni}</td>
+        <td class="px-2 py-1.5 text-right">${r.ventaPiezas}</td>
+        <td class="px-2 py-1.5 text-right">${r.ros7d}</td>
+        <td class="px-2 py-1.5 text-right">${(r.sellThru * 100).toFixed(0)}%</td>
+        <td class="px-2 py-1.5 text-right">${r.ponderacion.toFixed(3)}</td>
+        <td class="px-2 py-1.5 text-center font-bold">${r.cluster}</td>
+        <td class="px-2 py-1.5 text-center">${r.minExh}</td>
+        <td class="px-2 py-1.5 text-right bg-slate-50">${wk.vtaP}</td>
+        <td class="px-2 py-1.5 text-right bg-slate-50">${wk.demId}</td>
+        <td class="px-2 py-1.5 text-right bg-slate-50 font-semibold text-blue-700">${wk.emb}</td>
+        <td class="px-2 py-1.5 text-right bg-slate-50 font-semibold">${wk.stockR}</td>
+        <td class="px-2 py-1.5 text-center ${wk.fr ? 'heat-high' : 'heat-low'}">${wk.fr}</td>
+      </tr>`;
+    }).join('')}
+    </tbody></table>`;
+}
+
+function renderDispersion() {
+  const { dispersionRows } = lastResult;
+  const w = Number(document.getElementById('selDispWeek').value);
+  const onlyProrr = document.getElementById('chkOnlyProrr').checked;
+  const rows = onlyProrr ? dispersionRows.filter(r => r.weeks[w].val === 'PRORR') : dispersionRows;
+
+  document.getElementById('dispersionTableWrap').innerHTML = `<table class="w-full text-xs">
+    <thead><tr class="bg-[#1e3a5f] text-white">
+      <th class="px-3 py-2 text-left">Modelo</th>
+      <th class="px-3 py-2 text-center">Talla</th>
+      <th class="px-3 py-2 text-left">Sucursal (Orden Ponderación DESC)</th>
+      <th class="px-3 py-2 text-right">Ponderación</th>
+      <th class="px-3 py-2 text-center">Val S${w}</th>
+      <th class="px-3 py-2 text-right">Inv Dispo CEDIS</th>
+      <th class="px-3 py-2 text-right">Demanda Tda</th>
+      <th class="px-3 py-2 text-right">Asign Final</th>
+    </tr></thead><tbody>
+    ${rows.slice(0, 400).map(r => {
+      const wk = r.weeks[w];
+      return `<tr class="border-b border-slate-100 hover:bg-slate-50">
+        <td class="px-3 py-1.5 font-semibold">${r.modelo}</td>
+        <td class="px-3 py-1.5 text-center font-bold">${r.talla}</td>
+        <td class="px-3 py-1.5">${r.tienda}</td>
+        <td class="px-3 py-1.5 text-right">${r.ponderacion.toFixed(4)}</td>
+        <td class="px-3 py-1.5 text-center"><span class="${wk.val === 'OK' ? 'badge-ok' : 'badge-prorr'}">${wk.val}</span></td>
+        <td class="px-3 py-1.5 text-right">${wk.invDispo}</td>
+        <td class="px-3 py-1.5 text-right">${wk.demTda}</td>
+        <td class="px-3 py-1.5 text-right font-bold text-blue-700">${wk.asign}</td>
+      </tr>`;
+    }).join('')}
+    </tbody></table>`;
+}
+
+function renderClusters() {
+  const { clustersRows } = lastResult;
+  document.getElementById('clustersTableWrap').innerHTML = `<table class="w-full text-xs">
+    <thead><tr class="bg-[#1e3a5f] text-white">
+      <th class="px-3 py-2 text-left">Modelo</th>
+      <th class="px-3 py-2 text-center">Talla</th>
+      <th class="px-3 py-2 text-left">Sucursal</th>
+      <th class="px-3 py-2 text-right">Venta Piezas</th>
+      <th class="px-3 py-2 text-right">% Participación</th>
+      <th class="px-3 py-2 text-right">% Acumulado</th>
+      <th class="px-3 py-2 text-center">Cluster</th>
+    </tr></thead><tbody>
+    ${clustersRows.slice(0, 400).map(r => `<tr class="border-b border-slate-100 hover:bg-slate-50">
+      <td class="px-3 py-1.5 font-semibold">${r.modelo}</td>
+      <td class="px-3 py-1.5 text-center font-bold">${r.talla}</td>
+      <td class="px-3 py-1.5">${r.tienda}</td>
+      <td class="px-3 py-1.5 text-right">${r.ventaPiezas}</td>
+      <td class="px-3 py-1.5 text-right">${(r.pct * 100).toFixed(1)}%</td>
+      <td class="px-3 py-1.5 text-right">${(r.acc * 100).toFixed(1)}%</td>
+      <td class="px-3 py-1.5 text-center font-bold">${r.cluster}</td>
+    </tr>`).join('')}
+    </tbody></table>`;
+}
+
+function renderSeasonalityEditor() {
+  const { weeks } = lastResult;
+  const grid = document.getElementById('seasonalityGrid');
+  grid.innerHTML = weeks.map(w => `
+    <div class="bg-slate-50 border border-slate-200 rounded-lg p-2">
+      <label class="block text-[11px] font-bold text-slate-600">Sem ${w}</label>
+      <input type="number" step="0.05" min="0.1" value="${seasonalityMap[w] ?? 1.1}"
+        onchange="seasonalityMap[${w}]=Number(this.value)||1.0"
+        class="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs font-semibold" />
+    </div>
+  `).join('');
+}
+
+async function handleDataExcelUpload(file) {
+  if (!file) return;
+  const status = document.getElementById('statusMsg');
+  status.textContent = `Leyendo "${file.name}" localmente... (puede tomar unos segundos si el archivo es grande)`;
+
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    const shInv = wb.SheetNames.find(n => n.toLowerCase().includes('inv'));
+    const shLleg = wb.SheetNames.find(n => n.toLowerCase().includes('lleg'));
+    const shBd = wb.SheetNames.find(n => n.toLowerCase().includes('base'));
+    const shCat = wb.SheetNames.find(n => n.toLowerCase() === 'hoja2' || n.toLowerCase().includes('cat') || n.toLowerCase().includes('tienda'));
+
+    if (!shInv || !shBd) {
+      alert('No se encontraron las hojas esperadas ("Base de datos..." e "inventario").');
+      status.textContent = 'Error: el archivo debe contener las hojas "Base de datos..." e "inventario".';
+      return;
+    }
+
+    if (shCat) parseCatalogSheet(wb.Sheets[shCat]);
+
+    const invJson = XLSX.utils.sheet_to_json(wb.Sheets[shInv], { defval: 0 });
+    const invRecs = invJson.filter(r => r['6D Modello']).map(r => ({
+      modelo: String(r['6D Modello']).trim(),
+      desc: String(r['6D SKU Padre Description'] || '').trim(),
+      talla: String(r['size'] || '').trim().toUpperCase(),
+      available: Number(r['available_quantity'] || 0),
+      remaining: Number(r['remaining'] || 0),
+    }));
+    const targetModels = new Set(invRecs.map(r => r.modelo));
+
+    const bdJson = XLSX.utils.sheet_to_json(wb.Sheets[shBd], { defval: 0 });
+    const bdRecs = bdJson.filter(r => targetModels.has(String(r['6D Modello'] || '').trim())).map(r => ({
+      tienda: String(r['Tienda'] || '').trim(),
+      modelo: String(r['6D Modello']).trim(),
+      desc: String(r['6D SKU Padre Description'] || '').trim(),
+      familia: String(r['Familia'] || '').trim(),
+      seg: String(r['Segmentation'] || '').trim(),
+      talla: String(r['Talla'] || '').trim().toUpperCase(),
+      inv_ini: Number(r['Cantidad inicial en la tienda'] || 0),
+      en_transito: Number(r['Existencias en tránsito'] || 0),
+      venta_piezas: Number(r['period_one_sales'] || 0) + Number(r['period_two_sales'] || 0) +
+                    Number(r['period_three_sales'] || 0) + Number(r['period_four_sales'] || 0),
+      recent_sku_ros: Number(r['recent_sku_ros'] || 0),
+    }));
+
+    let llegRecs = [];
+    if (shLleg) {
+      const llegJson = XLSX.utils.sheet_to_json(wb.Sheets[shLleg], { defval: 0 });
+      llegRecs = llegJson.filter(r => targetModels.has(String(r['6D Modello'] || '').trim())).map(r => {
+        const isoW = getISOWeek(r['fecha_entrega']);
+        return isoW ? {
+          modelo: String(r['6D Modello']).trim(),
+          talla: String(r['size'] || '').trim().toUpperCase(),
+          iso_week: isoW,
+          unidades: Number(r['unidades'] || 0)
+        } : null;
+      }).filter(Boolean);
+    }
+
+    currentData.bd = bdRecs;
+    currentData.inv = invRecs;
+    currentData.lleg = llegRecs;
+    populateModelSelector();
+    runEngine();
+    const catCount = Object.keys(currentData.store_catalog).length;
+    status.textContent = `Archivo "${file.name}" cargado localmente: ${targetModels.size} modelos, ${bdRecs.length.toLocaleString()} registros Tienda×Talla, ${llegRecs.length} llegadas${catCount ? ` · Catálogo activo: ${catCount} tiendas` : ' · Mínimos por tipo de tienda'}.`;
+  } catch (err) {
+    console.error(err);
+    status.textContent = 'Error leyendo archivo Excel: ' + err.message;
+  }
+}
+
+document.getElementById('excelInput').addEventListener('change', e => handleDataExcelUpload(e.target.files[0]));
+document.getElementById('excelInputHero').addEventListener('change', e => handleDataExcelUpload(e.target.files[0]));
+
+// Optional Catalog Upload Handler
+document.getElementById('catalogInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const status = document.getElementById('statusMsg');
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array' });
+    const shCat = wb.SheetNames.find(n => n.toLowerCase() === 'hoja2' || n.toLowerCase().includes('cat') || n.toLowerCase().includes('tienda')) || wb.SheetNames[0];
+    const count = parseCatalogSheet(wb.Sheets[shCat]);
+    if (count > 0) {
+      status.textContent = `Catálogo cargado: ${count} tiendas desde "${file.name}" (hoja "${shCat}").`;
+      if (currentData.bd.length) runEngine();
+    } else {
+      alert('No se detectó una tabla con encabezado "TIENDA" en el archivo seleccionado.');
+    }
+  } catch (err) {
+    status.textContent = 'Error cargando catálogo: ' + err.message;
+  }
+});
+
+// Export to multi-sheet Excel
+document.getElementById('btnExportExcel').addEventListener('click', () => {
+  if (!lastResult) return;
+  const { weeks, demandaMap, baseRows, dispersionRows, clustersRows } = lastResult;
+  const wb = XLSX.utils.book_new();
+
+  const frSheet = [];
+  const models = [...new Set(Object.values(demandaMap).map(d => d.modelo))].sort();
+  for (const mod of models) {
+    const entries = Object.values(demandaMap).filter(d => d.modelo === mod)
+      .sort((a, b) => SIZE_ORDER.indexOf(a.talla) - SIZE_ORDER.indexOf(b.talla));
+    for (const d of entries) {
+      const row = { Modelo: d.modelo, Descripcion: d.desc, Talla: d.talla, Tiendas: d.numTiendas };
+      weeks.forEach(w => { row[`FR_Tdas_S${w}`] = d.weeks[w].frCnt; });
+      weeks.forEach(w => { row[`FR_Pct_S${w}`] = +(d.weeks[w].frPct * 100).toFixed(1) + '%'; });
+      frSheet.push(row);
+    }
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(frSheet), 'FILL RATE');
+
+  const demSheet = Object.values(demandaMap).map(d => {
+    const row = { Modelo: d.modelo, Talla: d.talla, Tiendas: d.numTiendas };
+    weeks.forEach(w => {
+      const wk = d.weeks[w];
+      row[`Cedis_${w}`] = wk.stockCedis;
+      row[`Dem_${w}`] = wk.demanda;
+      row[`Cart_${w}`] = wk.cartera;
+      row[`Val_${w}`] = wk.cumple;
+      row[`Emb_${w}`] = wk.embarque;
+      row[`FR_${w}`] = wk.frCnt;
+    });
+    return row;
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(demSheet), 'Demanda');
+
+  const baseSheet = baseRows.map(r => {
+    const row = {
+      Modelo: r.modelo, Talla: r.talla, Sucursal: r.tienda, Formato: r.formato,
+      Inv_Ini: r.invIni, Venta_Piezas: r.ventaPiezas, ROS_7d: r.ros7d,
+      Sell_Thru: +r.sellThru.toFixed(4), Ponderacion: +r.ponderacion.toFixed(4),
+      Cluster: r.cluster, Min_Exh: r.minExh
+    };
+    weeks.forEach(w => {
+      const wk = r.weeks[w];
+      row[`Vta_${w}`] = wk.vtaP; row[`Dem_${w}`] = wk.demId;
+      row[`Emb_${w}`] = wk.emb; row[`Stk_${w}`] = wk.stockR; row[`FR_${w}`] = wk.fr;
+    });
+    return row;
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(baseSheet), 'Base');
+
+  const clSheet = clustersRows.map(r => ({
+    Modelo: r.modelo, Talla: r.talla, Sucursal: r.tienda,
+    Venta_Piezas: r.ventaPiezas, Pct: +(r.pct * 100).toFixed(2),
+    Acc: +(r.acc * 100).toFixed(2), Cluster: r.cluster
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(clSheet), 'Clusters');
+
+  XLSX.writeFile(wb, 'Fill_Rate_Proyeccion.xlsx');
+});
+
+// UI Wiring
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active', 'bg-[#1e3a5f]', 'text-white'));
+    btn.classList.add('active');
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+  });
+});
+
+document.getElementById('btnRecalc').addEventListener('click', runEngine);
+document.getElementById('selModelFilter').addEventListener('change', runEngine);
+document.getElementById('chkShowUnits').addEventListener('change', renderFillRate);
+document.getElementById('selDemWeek').addEventListener('change', renderDemanda);
+document.getElementById('selBaseWeek').addEventListener('change', renderBase);
+document.getElementById('inpBaseSearch').addEventListener('input', renderBase);
+document.getElementById('selDispWeek').addEventListener('change', renderDispersion);
+document.getElementById('chkOnlyProrr').addEventListener('change', renderDispersion);
+</script>
+</body>
+</html>
